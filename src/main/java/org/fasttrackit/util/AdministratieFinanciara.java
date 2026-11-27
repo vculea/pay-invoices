@@ -10,13 +10,14 @@ import com.sdl.selenium.web.WebLocator;
 import com.sdl.selenium.web.button.UploadButton;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
-import org.openqa.selenium.By;
-import org.openqa.selenium.Keys;
-import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.*;
 import org.openqa.selenium.support.ui.WebDriverWait;
 import ro.sheet.ItemTO;
 
+import java.net.URI;
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
 
 @Slf4j
 @Getter
@@ -48,7 +49,11 @@ public class AdministratieFinanciara extends WebLocator {
         openUrl("http://localhost:5173/transactions");
         ensureAuthenticated(WebDriverConfig.getDriver(), continuaButton::click);
         addTransactionButton.click();
-        contEl.select("Cont (RON)");
+        String cont = switch (item.getPlata()) {
+            case "Cash" -> "Cash (RON)";
+            default -> "Cont (RON)";
+        };
+        contEl.select(cont);
         amountEl.sendKeys(item.getValue());
         dateEl.sendKeys(item.getData());
         String category = switch (item.getCategory()) {
@@ -97,11 +102,55 @@ public class AdministratieFinanciara extends WebLocator {
         });
 
         if (state == AuthenticationState.LOGIN_REQUIRED) {
-            log.info("Conectați-vă manual cu Google în browser; aștept finalizarea autentificării.");
+            String mainWindow = driver.getWindowHandle();
+            Set<String> existingWindows = driver.getWindowHandles();
             signIn.run();
+
+            new WebDriverWait(driver, Duration.ofSeconds(30))
+                    .ignoring(StaleElementReferenceException.class)
+                    .withMessage("Nu a fost găsit un cont Google disponibil pentru autentificare.")
+                    .until(currentDriver -> selectGoogleAccount(currentDriver, mainWindow, existingWindows)
+                            || isVisible(currentDriver, transactionButton));
+
             new WebDriverWait(driver, Duration.ofMinutes(5))
+                    .withMessage("Autentificarea Google nu s-a finalizat; verificați fereastra Google.")
                     .until(currentDriver -> isVisible(currentDriver, transactionButton));
         }
+    }
+
+    private static boolean selectGoogleAccount(WebDriver driver, String mainWindow, Set<String> existingWindows) {
+        for (String window : driver.getWindowHandles()) {
+            if (existingWindows.contains(window)) {
+                continue;
+            }
+            try {
+                driver.switchTo().window(window);
+                if (!"accounts.google.com".equalsIgnoreCase(URI.create(driver.getCurrentUrl()).getHost())) {
+                    continue;
+                }
+                List<WebElement> accounts = driver.findElements(By.cssSelector("[data-identifier]")).stream()
+                        .filter(element -> element.isDisplayed() && element.isEnabled())
+                        .filter(element -> {
+                            String identifier = element.getAttribute("data-identifier");
+                            return identifier != null && !identifier.isBlank();
+                        })
+                        .toList();
+                if (accounts.size() > 1) {
+                    throw new IllegalStateException("Sunt disponibile mai multe conturi Google; "
+                            + "nu se poate selecta automat contul corect.");
+                }
+                if (accounts.size() == 1) {
+                    accounts.get(0).click();
+                    log.info("Contul Google disponibil a fost selectat automat.");
+                    return true;
+                }
+            } catch (NoSuchWindowException ignored) {
+                // The sign-in popup can close while it is being inspected.
+            } finally {
+                driver.switchTo().window(mainWindow);
+            }
+        }
+        return false;
     }
 
     private static boolean isVisible(WebDriver driver, By locator) {
