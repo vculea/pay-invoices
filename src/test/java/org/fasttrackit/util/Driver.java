@@ -8,6 +8,7 @@ import org.openqa.selenium.WebDriver;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
 
 @Slf4j
@@ -44,6 +45,7 @@ public class Driver {
         if (arguments.contains("--user-data-dir=.chrome-profile") && profilePath.contains(" ")) {
             throw new IOException("Chrome profile path cannot contain spaces: " + profilePath);
         }
+        markProfileExitedCleanly(profilePath);
         try {
             System.setProperty("options.arguments", arguments.replace(
                     "--user-data-dir=.chrome-profile", "--user-data-dir=" + profilePath));
@@ -54,6 +56,24 @@ public class Driver {
             } else {
                 System.setProperty("options.arguments", originalArguments);
             }
+        }
+    }
+
+    // A stopped test leaves exit_type=Crashed, which makes Chrome restore the previous session (stale auth cookies).
+    private static void markProfileExitedCleanly(String profilePath) {
+        File preferences = new File(profilePath, "Default" + File.separator + "Preferences");
+        if (!preferences.isFile()) {
+            return;
+        }
+        try {
+            String content = FileUtils.readFileToString(preferences, StandardCharsets.UTF_8);
+            String updated = content.replace("\"exit_type\":\"Crashed\"", "\"exit_type\":\"Normal\"")
+                    .replace("\"exited_cleanly\":false", "\"exited_cleanly\":true");
+            if (!updated.equals(content)) {
+                FileUtils.writeStringToFile(preferences, updated, StandardCharsets.UTF_8);
+            }
+        } catch (IOException e) {
+            log.warn("Could not reset Chrome profile exit state: {}", e.toString());
         }
     }
 
