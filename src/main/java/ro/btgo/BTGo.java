@@ -23,7 +23,10 @@ import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.fasttrackit.util.FileUtility;
+import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.Keys;
+import org.openqa.selenium.WebDriver;
+import org.openqa.selenium.chromium.HasCdp;
 import ro.neo.Invoice;
 import ro.neo.Storage;
 
@@ -36,10 +39,7 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
 import java.time.temporal.TemporalAdjusters;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Optional;
+import java.util.*;
 
 @Slf4j
 @Getter
@@ -56,6 +56,7 @@ public class BTGo {
         TextField idEl = new TextField().setId("user");
         TextField passwordEl = new TextField().setId("password");
         InputButton logIn = new InputButton().setText("Autentifică-te");
+        clearSession();
         Result<Boolean> result = RetryUtils.retryUntilOneIs(Duration.ofSeconds(40),
                 idEl::isPresent, //1
                 transfer::isPresent //2
@@ -73,6 +74,24 @@ public class BTGo {
                 return doClick;
             });
         }
+    }
+
+    // The persistent Chrome profile keeps stale BT Go session data, which makes a new login fail with a generic error.
+    private void clearSession() {
+        String loginUrl = "https://goapp.bancatransilvania.ro/app/auth/login";
+        WebDriver driver = WebDriverConfig.getDriver();
+        if (!driver.getCurrentUrl().startsWith("https://goapp.bancatransilvania.ro")) {
+            driver.get(loginUrl);
+        }
+        if (driver instanceof HasCdp cdp) {
+            cdp.executeCdpCommand("Storage.clearDataForOrigin", Map.of(
+                    "origin", "https://goapp.bancatransilvania.ro",
+                    "storageTypes", "all"));
+            cdp.executeCdpCommand("Network.clearBrowserCache", Map.of());
+        }
+        driver.manage().deleteAllCookies();
+        ((JavascriptExecutor) driver).executeScript("try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}");
+        driver.get(loginUrl);
     }
 
     public void transferBetweenConts(int value, String fromCont, String toCont) {
